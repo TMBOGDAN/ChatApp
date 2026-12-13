@@ -25,9 +25,6 @@ signals:
     void accepted(int requesterId);
     void declined(int requesterId);
 
-private slots:
-    void on_acceptButton_clicked();
-
 private:
     Ui::FriendRequestItem *ui;
     int requesterId = -1;

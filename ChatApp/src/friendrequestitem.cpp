@@ -33,12 +33,3 @@ void FriendRequestItem::setRequesterId(int id)
 {
     requesterId = id;
 }
-
-
-void FriendRequestItem::on_acceptButton_clicked()
-{
-    QString responder = ServerConnection::instance().getCurrentUsername();
-    QString requester = ui->usernameLabel->text();
-
-    ServerConnection::instance().respondFriendRequest(requester, responder, true);
-}

@@ -12,6 +12,13 @@ loginWindow::loginWindow(QWidget *parent)
     , ui(new Ui::loginWindow)
 {
     ui->setupUi(this);
+    setAttribute(Qt::WA_DeleteOnClose);
+    ui->p_LineEdit->setEchoMode(QLineEdit::Password);
+    ui->pasRegLineEdit->setEchoMode(QLineEdit::Password);
+    ui->pas2RegLineEdit->setEchoMode(QLineEdit::Password);
+    connect(ui->regButton, &QPushButton::clicked, this, [this]() {
+        ui->AccountTabWidget->setCurrentIndex(1);
+    });
 
     auto &conn = ServerConnection::instance();
     conn.connectToServer();
@@ -36,7 +43,7 @@ void loginWindow::onLoginResult(bool success, const QString &message)
         MainWindow *mw = new MainWindow();
         mw->show();
 
-        this->hide();
+        this->close();
     } else {
         QMessageBox::warning(this, "Login eșuat", message);
         ui->p_LineEdit->clear();

@@ -15,6 +15,12 @@ FriendManage::FriendManage(QWidget *parent)
 {
     ui->setupUi(this);
 
+    connect(&ServerConnection::instance(), &ServerConnection::friendRequestResponseResult,
+            this, [this](bool success, const QString &message) {
+        if (success) ServerConnection::instance().getFriendRequests();
+        else QMessageBox::warning(this, "Error", message);
+    });
+
     connect(&ServerConnection::instance(),
             &ServerConnection::friendRequestResult,
             this,
@@ -100,7 +106,6 @@ void FriendManage::addFriendRequest(int requesterId, const QString &username)
         ServerConnection::instance().respondFriendRequest(username, responder, false);
     });
 
-    ui->listWidget->addItem(item);
     ui->listWidget->setItemWidget(item, requestItem);
     item->setSizeHint(requestItem->sizeHint());
 }

@@ -1,1 +1,22 @@
-#ifndef FRIENDSMANAGE_H&#10;#define FRIENDSMANAGE_H&#10;&#10;#include <QWidget>&#10;&#10;namespace Ui {&#10;class FriendsManage;&#10;}&#10;&#10;class FriendsManage : public QWidget&#10;{&#10;    Q_OBJECT&#10;&#10;public:&#10;    explicit FriendsManage(QWidget *parent = nullptr);&#10;    ~FriendsManage();&#10;&#10;private:&#10;    Ui::FriendsManage *ui;&#10;};&#10;&#10;#endif // FRIENDSMANAGE_H&#10;
+#ifndef FRIENDSMANAGE_H
+#define FRIENDSMANAGE_H
+
+#include <QWidget>
+
+namespace Ui {
+class FriendsManage;
+}
+
+class FriendsManage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit FriendsManage(QWidget *parent = nullptr);
+    ~FriendsManage();
+
+private:
+    Ui::FriendsManage *ui;
+};
+
+#endif // FRIENDSMANAGE_H

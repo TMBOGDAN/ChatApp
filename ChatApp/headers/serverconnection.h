@@ -14,17 +14,18 @@ class ServerConnection : public QObject
 
 public:
     static ServerConnection &instance();
+    ~ServerConnection() override;
 
     void connectToServer();
     void sendLogin(const QString &email, const QString &password);
     void sendRegister(const QString &email, const QString &password, const QString &username);
-    void sendMessage(const QString &text, const QString &receiver_user);
+    bool sendMessage(const QString &text, const QString &receiver_user);
 
     void sendFriendRequest(const QString &sender, const QString &receiver);
     void respondFriendRequest(const QString &requester, const QString &responder, bool response);
     void getFriendRequests();
     void getFriends();
-    void getMessages(const QString &myUser, const QString &friendUser);
+    QString getMessages(const QString &myUser, const QString &friendUser);
     void saveSession(const QString &myUser, const QString &friendUser);
 
     void logout();
@@ -37,7 +38,10 @@ signals:
     void registerResult(bool success, const QString& message);
 
     void messageReceived(const QJsonObject &message);
-    void messagesReceived(const QJsonArray &messages);
+    void messagesReceived(const QString &friendUser, const QJsonArray &messages, const QString &requestId);
+    void messageSendFailed(const QString &receiver);
+    void requestError(const QString &message);
+    void connectionLost();
 
     void friendRequestResult(bool success, const QString &message);
     void friendRequestResponseResult(bool success, const QString &message);
@@ -46,11 +50,11 @@ signals:
     void friendsReceived(QStringList friends);
 
 private slots:
-    void onConnected();
     void onTextMessageReceived(const QString& message);
 
 private:
     explicit ServerConnection(QObject *parent = nullptr);
+    bool sendJson(const QJsonObject &json);
 
     QWebSocket socket;
     User currentUser;

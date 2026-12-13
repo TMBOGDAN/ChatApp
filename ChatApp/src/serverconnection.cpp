@@ -1,296 +1,157 @@
 #include "serverconnection.h"
-#include <QDebug>
 #include <QJsonDocument>
-#include <QDateTime>
+#include <QUuid>
+#include <QCoreApplication>
 
-////////////////////////////////////////////////////////
-/// SINGLETON
-////////////////////////////////////////////////////////
 ServerConnection& ServerConnection::instance()
 {
-    static ServerConnection instance;
-    return instance;
+    static auto *instance = new ServerConnection(QCoreApplication::instance());
+    return *instance;
 }
 
-////////////////////////////////////////////////////////
-/// CONSTRUCTOR
-////////////////////////////////////////////////////////
-ServerConnection::ServerConnection(QObject *parent)
-    : QObject(parent)
+ServerConnection::ServerConnection(QObject *parent) : QObject(parent)
 {
-    connect(&socket, &QWebSocket::connected,
-            this, &ServerConnection::onConnected);
-
     connect(&socket, &QWebSocket::textMessageReceived,
             this, &ServerConnection::onTextMessageReceived);
+    connect(&socket, &QWebSocket::disconnected, this, [this]() {
+        const bool wasLoggedIn = isLoggedIn;
+        isLoggedIn = false;
+        currentUser = User();
+        if (wasLoggedIn) emit connectionLost();
+    });
+    connect(&socket, &QWebSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
+        emit requestError(socket.errorString());
+    });
 }
 
-////////////////////////////////////////////////////////
-/// CONNECT
-////////////////////////////////////////////////////////
 void ServerConnection::connectToServer()
 {
-    if (socket.state() != QAbstractSocket::ConnectedState)
-        socket.open(QUrl("ws://localhost:8080"));
+    if (socket.state() == QAbstractSocket::UnconnectedState)
+        socket.open(QUrl(qEnvironmentVariable("CHATAPP_SERVER_URL", "ws://127.0.0.1:8080")));
 }
 
-////////////////////////////////////////////////////////
-/// CONNECTED (🔥 FIX)
-////////////////////////////////////////////////////////
-void ServerConnection::onConnected()
+ServerConnection::~ServerConnection()
 {
-    qDebug() << "Connected to server!";
+    // QWebSocket can emit during destruction; stop callbacks before user state is destroyed.
+    QObject::disconnect(&socket, nullptr, this, nullptr);
+    socket.abort();
 }
 
-////////////////////////////////////////////////////////
-/// LOGIN
-////////////////////////////////////////////////////////
+bool ServerConnection::sendJson(const QJsonObject &json)
+{
+    if (socket.state() != QAbstractSocket::ConnectedState) {
+        connectToServer();
+        emit requestError("The server is disconnected. Check the server and try again.");
+        return false;
+    }
+    return socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact)) >= 0;
+}
+
 void ServerConnection::sendLogin(const QString &email, const QString &password)
 {
-    QJsonObject json;
-    json["type"] = "login";
-    json["email"] = email;
-    json["password"] = password;
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (!sendJson({{"type", "login"}, {"email", email}, {"password", password}}))
+        emit loginResult(false, "Cannot sign in while disconnected. Please try again.");
 }
 
-////////////////////////////////////////////////////////
-/// REGISTER (🔥 FIX)
-////////////////////////////////////////////////////////
-void ServerConnection::sendRegister(const QString &email,
-                                    const QString &password,
-                                    const QString &username)
+void ServerConnection::sendRegister(const QString &email, const QString &password, const QString &username)
 {
-    QJsonObject json;
-    json["type"] = "register";
-    json["email"] = email;
-    json["password"] = password;
-    json["username"] = username;
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (!sendJson({{"type", "register"}, {"email", email}, {"password", password}, {"username", username}}))
+        emit registerResult(false, "Cannot register while disconnected. Please try again.");
 }
 
-////////////////////////////////////////////////////////
-/// SEND MESSAGE
-////////////////////////////////////////////////////////
-void ServerConnection::sendMessage(const QString &text,
-                                   const QString &receiver_user)
+bool ServerConnection::sendMessage(const QString &text, const QString &receiver)
 {
-    if (!isLoggedIn) return;
-
-    QJsonObject json;
-    json["type"] = "message";
-    json["sender_username"] = currentUser.getUsername();
-    json["receiver_username"] = receiver_user;
-    json["text"] = text;
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (!isLoggedIn) return false;
+    return sendJson({{"type", "message"}, {"sender_username", currentUser.getUsername()},
+                     {"receiver_username", receiver}, {"text", text}});
 }
 
-////////////////////////////////////////////////////////
-/// GET MESSAGES (🔥 FIX)
-////////////////////////////////////////////////////////
-void ServerConnection::getMessages(const QString &myUser,
-                                   const QString &friendUser)
+QString ServerConnection::getMessages(const QString &myUser, const QString &friendUser)
 {
-    if (!isLoggedIn) return;
-
-    QJsonObject json;
-    json["type"] = "get_messages";
-    json["myUser"] = myUser;
-    json["friendUser"] = friendUser;
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (isLoggedIn) sendJson({{"type", "get_messages"}, {"myUser", myUser},
+                             {"friendUser", friendUser}, {"requestId", requestId}});
+    return requestId;
 }
 
-void ServerConnection::saveSession(const QString &myUser,
-                                   const QString &friendUser)
+void ServerConnection::saveSession(const QString &myUser, const QString &friendUser)
 {
-    if (!isLoggedIn) return;
-
-    QJsonObject json;
-    json["type"] = "save_session";
-    json["myUser"] = myUser;
-    json["friendUser"] = friendUser;
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (isLoggedIn) sendJson({{"type", "save_session"}, {"myUser", myUser}, {"friendUser", friendUser}});
 }
 
 void ServerConnection::logout()
 {
-    if (!isLoggedIn) return;
-    QJsonObject json;
-    json["type"]="logout";
-    json["userId"] = currentUser.getId();
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (isLoggedIn) sendJson({{"type", "logout"}});
     isLoggedIn = false;
-
+    currentUser = User();
 }
 
-////////////////////////////////////////////////////////
-/// GET FRIENDS
-////////////////////////////////////////////////////////
 void ServerConnection::getFriends()
 {
-    if (!isLoggedIn) return;
-
-    QJsonObject json;
-    json["type"] = "get_friends";
-    json["user_id"] = currentUser.getId();
-    qDebug() << "se apeleaza get friends ";
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (isLoggedIn) sendJson({{"type", "get_friends"}, {"user_id", currentUser.getId()}});
 }
 
-////////////////////////////////////////////////////////
-/// GET FRIEND REQUESTS
-////////////////////////////////////////////////////////
 void ServerConnection::getFriendRequests()
 {
-    if (!isLoggedIn) return;
-
-    QJsonObject json;
-    json["type"] = "get_friend_requests";
-    json["username"] = currentUser.getUsername();
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (isLoggedIn) sendJson({{"type", "get_friend_requests"}, {"user_id", currentUser.getId()}});
 }
 
-////////////////////////////////////////////////////////
-/// SEND FRIEND REQUEST
-////////////////////////////////////////////////////////
-void ServerConnection::sendFriendRequest(const QString &sender,
-                                         const QString &receiver)
+void ServerConnection::sendFriendRequest(const QString &sender, const QString &receiver)
 {
-    QJsonObject json;
-    json["type"] = "send_friend_request";
-    json["sender"] = sender;
-    json["receiver"] = receiver;
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (isLoggedIn) sendJson({{"type", "friend request"}, {"sender_user", sender}, {"receiver_user", receiver}});
 }
 
-////////////////////////////////////////////////////////
-/// RESPOND FRIEND REQUEST
-////////////////////////////////////////////////////////
-void ServerConnection::respondFriendRequest(const QString &requester,
-                                            const QString &responder,
-                                            bool response)
+void ServerConnection::respondFriendRequest(const QString &requester, const QString &responder, bool accepted)
 {
-    QJsonObject json;
-    json["type"] = "respond_friend_request";
-    json["requester"] = requester;
-    json["responder"] = responder;
-    json["response"] = response;
-
-    socket.sendTextMessage(QJsonDocument(json).toJson(QJsonDocument::Compact));
+    if (isLoggedIn) sendJson({{"type", "friend request response"}, {"requester_username", requester},
+                             {"responder_username", responder}, {"accepted", accepted}});
 }
 
-////////////////////////////////////////////////////////
-/// RECEIVE MESSAGES
-////////////////////////////////////////////////////////
 void ServerConnection::onTextMessageReceived(const QString &message)
 {
-    QJsonDocument doc = QJsonDocument::fromJson(message.toUtf8());
+    const QJsonDocument doc = QJsonDocument::fromJson(message.toUtf8());
     if (!doc.isObject()) return;
+    const QJsonObject obj = doc.object();
+    const QString type = obj["type"].toString();
+    const bool success = obj["success"].toBool();
+    const QString detail = obj["message"].toString();
 
-    QJsonObject obj = doc.object();
-    QString type = obj["type"].toString();
-
-    qDebug() << "TYPE:" << type;
-    qDebug() << "FULL:" << obj;
-
-    ////////////////////////////////////////
-    /// LOGIN
-    ////////////////////////////////////////
-    if (type == "login_result")
-    {
-        bool success = obj["success"].toBool();
-
-        if (success)
-        {
-            QJsonObject u = obj["user"].toObject();
-            currentUser = User(u["username"].toString(),
-                               u["id"].toInt(),
-                               u["email"].toString(),
-                               "online");
-
-            isLoggedIn = true;
+    if (type == "login_result") {
+        isLoggedIn = success;
+        currentUser = User();
+        if (success) {
+            const QJsonObject user = obj["user"].toObject();
+            currentUser = User(user["username"].toString(), user["id"].toInt(),
+                               user["email"].toString(), "online");
         }
-
-        emit loginResult(success, obj["message"].toString());
-    }
-
-    ////////////////////////////////////////
-    /// FRIENDS LIST
-    ////////////////////////////////////////
-    else if (type == "get_friends_result")
-    {
-        QJsonArray friends = obj["friends"].toArray();
-        QStringList list;
-
-        qDebug() << "Am primit lista de prieteni:";
-
-        for (const QJsonValue &val : friends)
-        {
-            if (val.isObject()){
-                QString username = val.toObject()["username"].toString();
-                qDebug() << "Friend (object):" << username;
-                list.append(username);
-            }
-            else if (val.isString()) {
-                QString username = val.toString();
-                qDebug() << "Friend (string):" << username;
-                list.append(username);
-            }
-            else {
-                qDebug() << "Valoare necunoscuta in friends array:" << val;
-            }
-        }
-
-        qDebug() << "Lista finala:" << list;
-
-        emit friendsReceived(list);
-    }
-
-    ////////////////////////////////////////
-    /// FRIEND REQUESTS
-    ////////////////////////////////////////
-    else if (type == "friend_requests_list")
-    {
-        emit friendRequestsReceived(obj["requests"].toArray());
-    }
-
-    ////////////////////////////////////////
-    /// SINGLE MESSAGE
-    ////////////////////////////////////////
-    else if (type == "message")
-    {
-        QString sender = obj["sender_user"].toString();
-        QString receiver = obj["receiver_user"].toString();
-        QString content = obj["content"].toString();
-        QString sentAt = obj["sent_at"].toString();
-
-        // Prima notificare pentru propriul client a fost deja adăugată local
-        if (sender == currentUser.getUsername()) {
-            return;
-        }
-
-        QJsonObject m;
-        m["sender_user"] = sender;
-        m["receiver_user"] = receiver;
-        m["content"] = content;
-        m["sent_at"] = sentAt.isEmpty() ? QDateTime::currentDateTime().toString(Qt::ISODate) : sentAt;
-        m["from_server"] = true;
-
-        emit messageReceived(m);
-    }
-
-    ////////////////////////////////////////
-    /// MESSAGE HISTORY
-    ////////////////////////////////////////
-    else if (type == "messages_list")
-    {
-        emit messagesReceived(obj["messages"].toArray());
+        emit loginResult(success, detail);
+    } else if (type == "register") {
+        emit registerResult(success, detail);
+    } else if (!isLoggedIn) {
+        return;
+    } else if (type == "friend request result") {
+        emit friendRequestResult(success, detail);
+    } else if (type == "friend_request_response_result") {
+        emit friendRequestResponseResult(success, detail);
+    } else if (type == "get_friend_requests_result" && success) {
+        emit friendRequestsReceived(obj["friend_requests"].toArray());
+    } else if (type == "friend_requests_changed") {
+        getFriendRequests();
+    } else if (type == "friends_changed") {
+        getFriends();
+    } else if (type == "get_friends_result" && success) {
+        QStringList friends;
+        for (const QJsonValue &value : obj["friends"].toArray()) friends.append(value.toString());
+        emit friendsReceived(friends);
+    } else if (type == "message") {
+        emit messageReceived(obj);
+    } else if (type == "messages_list") {
+        emit messagesReceived(obj["friendUser"].toString(), obj["messages"].toArray(), obj["requestId"].toString());
+        if (!success) emit requestError(detail);
+    } else if (type == "message_result" && !success) {
+        emit messageSendFailed(obj["receiver_username"].toString());
+        emit requestError(detail);
+    } else if (obj.contains("success") && !success) {
+        emit requestError(detail);
     }
 }

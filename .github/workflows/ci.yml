@@ -1,0 +1,59 @@
+name: ChatApp checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: chatapp
+          POSTGRES_PASSWORD: test-password
+          POSTGRES_DB: chatapp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: AppServer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: AppServer/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Test against PostgreSQL
+        run: npm test
+        env:
+          TEST_DATABASE_URL: postgres://chatapp:test-password@localhost:5432/chatapp_test
+      - run: npm audit --omit=dev
+
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install aqtinstall==3.3.0
+      - name: Install Qt
+        run: |
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -m qtwebsockets -O "$env:RUNNER_TEMP/Qt"
+          "$env:RUNNER_TEMP/Qt/6.8.3/msvc2022_64/bin" >> $env:GITHUB_PATH
+      - run: cmake -S ChatApp -B build -A x64 "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/Qt/6.8.3/msvc2022_64"
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure

@@ -11,6 +11,7 @@ Message::Message(QWidget *parent)
 
 
     ui->messageLabel->setWordWrap(true);
+    ui->messageLabel->setTextFormat(Qt::PlainText);
     ui->messageLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     ui->timeLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     ui->timeLabel->setStyleSheet("color: rgba(255, 255, 255, 0.7); font-size: 10px;");

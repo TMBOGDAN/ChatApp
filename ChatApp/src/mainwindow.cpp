@@ -13,6 +13,11 @@ MainWindow::MainWindow(QWidget *parent)
     , ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    setAttribute(Qt::WA_DeleteOnClose);
+    connect(&ServerConnection::instance(), &ServerConnection::requestError,
+            this, [this](const QString &message) { ui->statusbar->showMessage(message, 10000); });
+    connect(&ServerConnection::instance(), &ServerConnection::connectionLost,
+            this, &MainWindow::on_logoutBtn_clicked);
 
     ui->statusbar->showMessage("Logged in as " + ServerConnection::instance().getCurrentUsername() );
 
@@ -21,14 +26,6 @@ MainWindow::MainWindow(QWidget *parent)
 
 
     connect(&ServerConnection::instance(), &ServerConnection::friendsReceived,this, &MainWindow::loadFriends);
-
-    connect(&ServerConnection::instance(), &ServerConnection::loginResult,
-            this, [this](bool success, const QString &message){
-                if(success) {
-
-                    ServerConnection::instance().getFriends();
-                }
-            });
 
     if (ServerConnection::instance().isUserLoggedIn()) {
 
@@ -73,6 +70,7 @@ void MainWindow::filterFrList(const QString &text)
     for (int i = 0; i < ui->listWidget->count(); i++) {
         QListWidgetItem *item = ui->listWidget->item(i);
         QWidget *widget = ui->listWidget->itemWidget(item);
+        if (!widget) continue;
 
         QLabel *label = widget->findChild<QLabel*>("friendUsLabel");
         if (!label) continue;
@@ -112,6 +110,7 @@ void MainWindow::loadFriends(QStringList friends)
         item->setSizeHint(friendWidget->sizeHint());
         ui->listWidget->setItemWidget(item, friendWidget);
     }
+    filterFrList(ui->searchFrLE->text());
 }
 
 
@@ -119,8 +118,7 @@ void MainWindow::on_logoutBtn_clicked()
 {
     ServerConnection::instance().logout();
 
-    this->close();
-
     loginWindow* login = new loginWindow();
     login->show();
+    this->close();
 }

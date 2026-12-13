@@ -6,8 +6,8 @@ int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
 
-    loginWindow logW;
-    logW.show();
+    auto *login = new loginWindow();
+    login->show();
 
     return a.exec();
 }

@@ -17,16 +17,28 @@ ChatWindow::ChatWindow(const QString &friendUsername, QWidget *parent)
             this, &ChatWindow::loadMessages);
 
     connect(&ServerConnection::instance(), &ServerConnection::messageReceived,
-            this, &ChatWindow::addMessage);
+            this, [this](const QJsonObject &msg) {
+        if (awaitingDelivery && msg["sender_user"].toString() == ServerConnection::instance().getCurrentUsername()
+            && msg["receiver_user"].toString() == friendUser && msg["content"].toString() == pendingText) {
+            awaitingDelivery = false;
+            ui->sendButton->setEnabled(true);
+            if (ui->inputLine->text() == pendingText) ui->inputLine->clear();
+        }
+        addMessage(msg);
+    });
 
-    ServerConnection::instance().getMessages(ServerConnection::instance().getCurrentUsername(),
-                                             friendUser);
+    connect(&ServerConnection::instance(), &ServerConnection::messageSendFailed,
+            this, [this](const QString &receiver) {
+        if (receiver != friendUser) return;
+        awaitingDelivery = false;
+        ui->sendButton->setEnabled(true);
+    });
+    historyRequestId = ServerConnection::instance().getMessages(
+        ServerConnection::instance().getCurrentUsername(), friendUser);
 }
 
 ChatWindow::~ChatWindow()
 {
-    ServerConnection::instance().saveSession(ServerConnection::instance().getCurrentUsername(),
-                                             friendUser);
     delete ui;
 }
 
@@ -46,11 +58,16 @@ void ChatWindow::addMessage(const QJsonObject &msg)
         return;
     }
 
-    if (sender == myUser && msg["from_server"].toBool(false)) {
+    if (text.trimmed().isEmpty()) return;
+    if (loadingHistory) {
+        pendingMessages.append(msg);
         return;
     }
+    const QString id = msg["id"].toVariant().toString();
+    if (!id.isEmpty() && renderedIds.contains(id)) return;
+    if (!id.isEmpty()) renderedIds.insert(id);
 
-    QDateTime messageTime = QDateTime::fromString(timeStr, Qt::ISODate);
+    QDateTime messageTime = QDateTime::fromString(timeStr, Qt::ISODateWithMs).toLocalTime();
     QString displayTime;
     if (messageTime.date() == QDate::currentDate())
         displayTime = messageTime.toString("hh:mm");
@@ -59,11 +76,6 @@ void ChatWindow::addMessage(const QJsonObject &msg)
 
     QListWidgetItem *item = new QListWidgetItem(ui->messageArea);
     Message *messageWidget = new Message();
-
-    if (text.trimmed().isEmpty()) {
-        qDebug() << "ChatWindow::addMessage: mesaj gol, ignorat";
-        return;
-    }
 
     bool isMine = (sender == myUser);
     messageWidget->setIsMe(isMine);
@@ -76,29 +88,29 @@ void ChatWindow::addMessage(const QJsonObject &msg)
     ui->messageArea->scrollToBottom();
 }
 
-void ChatWindow::loadMessages(const QJsonArray &messages)
+void ChatWindow::loadMessages(const QString &friendUsername, const QJsonArray &messages, const QString &requestId)
 {
+    if (friendUsername != friendUser || requestId != historyRequestId) return;
+    loadingHistory = false;
     ui->messageArea->clear();
+    renderedIds.clear();
 
     for (const QJsonValue &value : messages) {
         addMessage(value.toObject());
     }
+    const QJsonArray pending = pendingMessages;
+    pendingMessages = QJsonArray();
+    for (const QJsonValue &value : pending) addMessage(value.toObject());
 }
 
 void ChatWindow::on_sendButton_clicked()
 {
     QString text = ui->inputLine->text();
-    if (text.isEmpty())
+    if (awaitingDelivery || text.trimmed().isEmpty() || text.size() > 4096)
         return;
-
-    ServerConnection::instance().sendMessage(text, friendUser);
-
-    QJsonObject msg;
-    msg["sender_user"] = ServerConnection::instance().getCurrentUsername();
-    msg["receiver_user"] = friendUser;
-    msg["content"] = text;
-    msg["sent_at"] = QDateTime::currentDateTime().toString(Qt::ISODate);
-
-    addMessage(msg);
-    ui->inputLine->clear();
+    if (ServerConnection::instance().sendMessage(text, friendUser)) {
+        pendingText = text;
+        awaitingDelivery = true;
+        ui->sendButton->setEnabled(false);
+    }
 }
